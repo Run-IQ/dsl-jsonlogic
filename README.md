@@ -98,6 +98,27 @@ required, but a default expression's own reads remain. Reads inside `some`, `all
 accumulator and are omitted. Collections and reduce initial values contribute
 outer reads, including in nested iterators.
 
+Inside a scoped body, a path whose first segment starts with `$` always reads
+the root engine context. It is listed like any other root read. If the current
+element also owns that `$`-named member, the read is refused with
+`INVALID_PATH`; the evaluator never guesses which value was intended.
+
+`ref` selects one object from a root collection:
+
+```ts
+evaluator.compute(
+  { ref: ['/personnes', 'id', { var: 'personId' }] },
+  { personId: 'p2', personnes: [{ id: 'p1' }, { id: 'p2', nom: 'B' }] },
+); // { id: 'p2', nom: 'B' }
+```
+
+Its collection is a literal, non-empty RFC 6901 pointer, its key is one
+non-empty member name, and the key value is any expression. Matching uses
+strict equality with no coercion. No match returns `null`; multiple matches
+refuse with `AMBIGUOUS_REFERENCE`. A missing collection is `MISSING_FACT` for
+`compute` and unknown for `evaluateTruth`; a pending output is
+`PENDING_OUTPUT` for `compute` and unknown for `evaluateTruth`.
+
 `compute` returns detached JSON. A read without a default of an absent own data
 property throws `MISSING_FACT`, naming the pointer or iterator index. Inherited
 properties are absent. Explicit `null` remains a known value. Defaults apply to
@@ -154,6 +175,13 @@ accepts only known boolean results; an empty list follows JSONLogic truth semant
 and is false. Invalid input, unknown truth and every other non-boolean result are
 refused rather than converted.
 
+`explain(expression, context)` returns the decisive clauses as canonical JSON,
+for example `{"==":[{"var":"country"},"TG"]} is false`. `and` and `or`
+are decomposed according to their three-valued result; every other operator is
+a leaf clause. Each clause is limited to 512 UTF-16 code units and the complete
+text to 2048 code units. The explanation contains only text from the expression
+itself, never values read from the context.
+
 Every call validates and snapshots the complete expression before execution.
 Contexts must be JSON objects. Cycles, holes, accessors, symbols, non-enumerable
 properties and non-plain objects are refused; getters are never run. Shared
@@ -181,7 +209,8 @@ decimal strings. Decimal-string arithmetic is not yet supported.
 Errors are `JsonLogicError` with a named `code`: `INVALID_EXPRESSION`,
 `INVALID_CONTEXT`, `INVALID_BOUNDS`, `INVALID_OPERAND`, `INVALID_PATH`,
 `INVALID_RESULT`, `NOT_YET_SUPPORTED`, `PENDING_OUTPUT`, `NON_JSON_RESULT`,
-`EVALUATION_FAILED`, `MISSING_FACT`, `INCOMPARABLE` or `LIMIT_EXCEEDED`. The JSON
+`EVALUATION_FAILED`, `MISSING_FACT`, `INCOMPARABLE`, `AMBIGUOUS_REFERENCE` or
+`LIMIT_EXCEEDED`. The JSON
 and truth types are exported with the evaluator.
 
 ## Development

@@ -158,6 +158,13 @@ defaults `maxNodes`, `maxDepth` and `maxSteps`.
 
 ## 5. Owner decisions
 
+### DECISION: normative specs are written by the machine session, 2 December 2026
+
+[Machine session: DECISION (all lanes)](https://github.com/Run-IQ/.github/issues/1).
+The machine session writes the normative task specifications. A lane reports an
+unclear or incorrect requirement and waits for a ruling; it does not silently
+reinterpret the spec.
+
 The founding principle and the ten-point checklist above are owner decisions of
 2 November 2026. Historical decisions are retained with their scope; they do not
 authorize work in another lane's repository or an early implementation of a later
