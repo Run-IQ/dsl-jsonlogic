@@ -489,11 +489,19 @@ function run(expression: JsonValue, context: JsonValue, strict: boolean): Result
           `Cannot traverse string at ${scope.pointer || '/'}`,
         );
       if (Array.isArray(current)) {
-        if (!/^(0|[1-9]\d*)$/.test(segment) || Number(segment) >= current.length)
+        if (!/^(0|[1-9]\d*)$/.test(segment))
           throw new JsonLogicError(
             'INVALID_PATH',
             `Invalid list index ${segment} at ${scope.pointer || '/'}`,
           );
+        if (Number(segment) >= current.length) {
+          const tail = segments.slice(localOffset);
+          return {
+            ...unknown(undefined, evidence),
+            absent: true,
+            pointer: `${scope.pointer}${tail.length ? pointerOf(tail.join('.')) : ''}`,
+          };
+        }
         current = current[Number(segment)]!;
         local = undefined;
         continue;
@@ -550,7 +558,7 @@ function run(expression: JsonValue, context: JsonValue, strict: boolean): Result
       const result = resolve(path, scope);
       if (!result.absent) return result;
       const pending = scope.root ? boundsFor(path, context) : unknown();
-      if (pending.interval) return pending;
+      if (pending.interval) return { ...pending, pending: true };
       if (args.length === 2)
         return withEvidence(evaluate(args[1]!, scope, argumentPointer(1)), result.reads);
       if (strict)

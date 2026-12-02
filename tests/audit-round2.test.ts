@@ -67,12 +67,24 @@ describe('audit round 2 regressions', () => {
 
   it('traverses only JSON object fields and canonical list indexes', () => {
     expect(evaluator.compute({ var: 'object.length' }, { object: { length: 2 } })).toBe(2);
+    expect(() => evaluator.compute({ var: 'list.01' }, { list: ['x', 'y'] })).toThrow(
+      error('INVALID_PATH'),
+    );
     for (const path of ['list.length', 'list.01', 'text.length', 'text.0']) {
       expect(() => evaluator.compute({ var: path }, { list: ['x'], text: 'x' })).toThrow(
         error('INVALID_PATH'),
       );
     }
     expect(evaluator.listVariables({ var: 'object.length' })).toEqual(['/object/length']);
+  });
+
+  it('treats list indexes past the end as absent', () => {
+    expect(evaluator.compute({ var: ['l.5', 9] }, { l: [1] })).toBe(9);
+    expect(() => evaluator.compute({ var: 'l.5' }, { l: [1] })).toThrow(error('MISSING_FACT'));
+    expect(evaluator.compute({ missing: ['l.5'] }, { l: [1] })).toEqual(['l.5']);
+    for (const path of ['l.-1', 'l.01', 'l.name']) {
+      expect(() => evaluator.compute({ var: path }, { l: [1] })).toThrow(error('INVALID_PATH'));
+    }
   });
 
   it('keeps parent and root reads pending while a bounded output is absent', () => {
@@ -89,6 +101,12 @@ describe('audit round 2 regressions', () => {
     });
     expect(() => evaluator.compute({ var: '$outputs' }, context)).toThrow(error('PENDING_OUTPUT'));
     expect(() => evaluator.compute({ var: '' }, context)).toThrow(error('PENDING_OUTPUT'));
+    expect(() =>
+      evaluator.compute(
+        { '+': [{ var: '$outputs.x' }, 1] },
+        { $bounds: { x: { min: 2, max: 3 } } },
+      ),
+    ).toThrow(error('PENDING_OUTPUT'));
     expect(() => evaluator.compute({ missing: ['$outputs'] }, context)).toThrow(
       error('PENDING_OUTPUT'),
     );
@@ -143,6 +161,7 @@ describe('audit round 2 regressions', () => {
       { missing: [['a'], 'b'] },
       { missing: [1] },
       { missing_some: [0, ['a']] },
+      { missing_some: [0.5, ['a', 'b']] },
       { missing_some: [1.5, ['a']] },
       { missing_some: [2, ['a']] },
     ]) {
