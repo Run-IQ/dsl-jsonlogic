@@ -124,6 +124,13 @@ describe('Task 12A ref', () => {
     expect(
       runForMutationTest({ ref: ['/personnes', 'id', 'p1'] }, { personnes: [inherited] } as never),
     ).toBeNull();
+    const rawContext = { personnes: [{ id: 'p1', nested: { value: 1 } }] };
+    const detached = runForMutationTest(
+      { ref: ['/personnes', 'id', 'p1'] },
+      rawContext as never,
+    ) as { nested: { value: number } };
+    detached.nested.value = 2;
+    expect(rawContext.personnes[0]!.nested.value).toBe(1);
     const result = evaluator.compute({ ref: ['/personnes', 'id', 'p2'] }, context) as {
       nom: string;
     };
