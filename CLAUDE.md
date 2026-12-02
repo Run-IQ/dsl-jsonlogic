@@ -165,6 +165,25 @@ The machine session writes the normative task specifications. A lane reports an
 unclear or incorrect requirement and waits for a ruling; it does not silently
 reinterpret the spec.
 
+### DECISION: development dependency audit remediation, 2 December 2026
+
+The development-only audit chain is remediated in this repository as follows:
+
+- ESLint 10 and `typescript-eslint` 8 replace the ESLint 8 and
+  `@typescript-eslint` 7 parents that pulled the vulnerable `cross-spawn`
+  range (`GHSA-ghv9-86vm-4v8m`, command injection on Windows when spawning
+  batch files). The `cross-spawn` override at `^7.1.2` remains until ESLint
+  declares a dependency range whose lower bound is the fixed release.
+- The `esbuild` override at `^0.28.2` covers `GHSA-g7r4-m6w7-qqqr`
+  (arbitrary file read through the development server on Windows). Remove it
+  when every parent, including `tsup` and `bundle-require`, declares a fixed
+  compatible release.
+- The `minimatch` override at `^11.0.8` covers
+  `GHSA-g3hv-75wg-m249` and `GHSA-c859-jr93-m5j4` (globparts amplification
+  denial of service and incorrect escaping). Remove it when the
+  `typescript-eslint` and ESLint toolchain parents declare fixed compatible
+  releases.
+
 The founding principle and the ten-point checklist above are owner decisions of
 2 November 2026. Historical decisions are retained with their scope; they do not
 authorize work in another lane's repository or an early implementation of a later
