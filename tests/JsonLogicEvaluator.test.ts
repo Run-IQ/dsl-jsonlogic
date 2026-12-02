@@ -305,8 +305,8 @@ describe('JsonLogicEvaluator', () => {
       }
     });
 
-    it('has exactly 12 operators', () => {
-      expect(syntax.operators.length).toBe(12);
+    it('has exactly 14 operators', () => {
+      expect(syntax.operators.length).toBe(14);
     });
 
     it('has a non-empty examples array', () => {
