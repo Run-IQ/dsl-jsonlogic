@@ -157,13 +157,13 @@ describe('audit round 1 regressions', () => {
       e.evaluateTruth({ '==': [{ var: '$outputs.x' }, 2] }, { $bounds: { x: { min: 2, max: 3 } } }),
     ).toEqual({ value: 'unknown' });
   });
-  it('L9 never reads root bounds in iterator bodies', () => {
+  it('L9 reads dollar-root bounds in iterator bodies', () => {
     expect(
       e.evaluateTruth(
         { some: [{ var: 'items' }, { '>': [{ var: '$outputs.x' }, 2] }] },
         { items: [{}], $bounds: { x: { min: 3, max: 4 } } },
       ),
-    ).toEqual({ value: 'unknown' });
+    ).toEqual({ value: true, boundedReads: ['/$outputs/x'] });
   });
   it('L9 refuses overflowing interval sums', () => {
     expect(() =>
