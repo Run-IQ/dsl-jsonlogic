@@ -3,6 +3,7 @@ import {
   compareOutputValues,
   canonicalize,
   isCanonicalDecimal,
+  parsePointer,
   toCanonicalDecimal,
   comparePointers,
 } from '@run-iq/spec/canonical';
@@ -12,6 +13,7 @@ import {
   JsonLogicError,
   operation,
   pointerOf,
+  refExpression,
   varPath,
   MAX_EVALUATION_STEPS,
   MAX_EXPRESSION_DEPTH,
@@ -46,6 +48,8 @@ interface Scope {
   root: boolean;
   locals?: Record<string, Result>;
   pointer: string;
+  rootData: JsonValue;
+  element?: JsonValue;
 }
 const known = (value: JsonValue, reads: string[] = []): Result => ({ value, reads });
 const unknown = (interval?: Interval, reads: string[] = [], pending = false): Result => ({
@@ -455,7 +459,7 @@ function run(expression: JsonValue, context: JsonValue, strict: boolean): Result
     if (steps > MAX_EVALUATION_STEPS)
       throw new JsonLogicError('LIMIT_EXCEEDED', 'Maximum evaluation steps exceeded');
   };
-  const root: Scope = { data: context, root: true, pointer: '' };
+  const root: Scope = { data: context, root: true, pointer: '', rootData: context };
   // Presence is distinct from an existing intermediate value that is still unknown.
   const resolve = (path: string, scope: Scope): Result => {
     if (path === '') {
@@ -472,12 +476,30 @@ function run(expression: JsonValue, context: JsonValue, strict: boolean): Result
       );
     }
     const segments = path.split('.');
+    const dollarRoot = !scope.root && (segments[0]?.startsWith('$') ?? false);
+    if (dollarRoot) {
+      const element = scope.element;
+      if (
+        element !== null &&
+        typeof element === 'object' &&
+        !Array.isArray(element) &&
+        Object.hasOwn(element, segments[0]!)
+      )
+        throw new JsonLogicError(
+          'INVALID_PATH',
+          `Ambiguous scoped member ${segments[0]} in ${path}`,
+        );
+    }
     let local =
-      scope.locals && Object.hasOwn(scope.locals, segments[0]!)
+      !dollarRoot && scope.locals && Object.hasOwn(scope.locals, segments[0]!)
         ? scope.locals[segments[0]!]
         : undefined;
-    const localOffset = local ? 1 : 0;
-    let current: JsonValue | typeof UNKNOWN = local ? local.value : scope.data;
+    const localOffset = dollarRoot ? 0 : local ? 1 : 0;
+    let current: JsonValue | typeof UNKNOWN = dollarRoot
+      ? scope.rootData
+      : local
+        ? local.value
+        : scope.data;
     const evidence = local?.reads ?? [];
     for (let i = local ? 1 : 0; i < segments.length; i++) {
       spend();
@@ -499,7 +521,7 @@ function run(expression: JsonValue, context: JsonValue, strict: boolean): Result
           return {
             ...unknown(undefined, evidence),
             absent: true,
-            pointer: `${scope.pointer}${tail.length ? pointerOf(tail.join('.')) : ''}`,
+            pointer: `${dollarRoot ? '' : scope.pointer}${tail.length ? pointerOf(tail.join('.')) : ''}`,
           };
         }
         current = current[Number(segment)]!;
@@ -508,7 +530,7 @@ function run(expression: JsonValue, context: JsonValue, strict: boolean): Result
       }
       if (current === null || typeof current !== 'object' || !Object.hasOwn(current, segment)) {
         if (
-          scope.root &&
+          (scope.root || dollarRoot) &&
           segments[0] === '$outputs' &&
           hasPendingOutput(context) &&
           i <= 1 &&
@@ -519,15 +541,45 @@ function run(expression: JsonValue, context: JsonValue, strict: boolean): Result
         return {
           ...unknown(undefined, evidence),
           absent: true,
-          pointer: `${scope.pointer}${tail.length ? pointerOf(tail.join('.')) : ''}`,
+          pointer: `${dollarRoot ? '' : scope.pointer}${tail.length ? pointerOf(tail.join('.')) : ''}`,
         };
       }
       current = current[segment]!;
       local = undefined;
     }
-    if (scope.root && path === '$outputs' && hasPendingOutput(context))
+    if ((scope.root || dollarRoot) && path === '$outputs' && hasPendingOutput(context))
       return unknown(undefined, evidence, true);
     return local ?? known(current as JsonValue, evidence);
+  };
+  const resolvePointer = (pointer: string): Result => {
+    const segments = parsePointer(pointer);
+    let current: JsonValue = context;
+    for (const [index, segment] of segments.entries()) {
+      spend();
+      if (Array.isArray(current)) {
+        if (!/^(0|[1-9]\d*)$/.test(segment) || Number(segment) >= current.length)
+          return {
+            ...unknown(undefined, [pointer]),
+            absent: true,
+            pointer,
+          };
+        current = current[Number(segment)]!;
+      } else if (
+        current === null ||
+        typeof current !== 'object' ||
+        !Object.hasOwn(current, segment)
+      ) {
+        if (
+          segments[0] === '$outputs' &&
+          hasPendingOutput(context) &&
+          hasBoundFor(context, segments[1] ?? '')
+        )
+          return unknown(undefined, [pointer], true);
+        return { ...unknown(undefined, [pointer]), absent: true, pointer };
+      } else current = current[segment]!;
+      if (index === segments.length - 1) return known(current, [pointer]);
+    }
+    return known(current, [pointer]);
   };
   const evaluate = (expr: JsonValue, scope: Scope, expressionPointer = ''): Result => {
     const result = evaluateInner(expr, scope, expressionPointer);
@@ -567,6 +619,49 @@ function run(expression: JsonValue, context: JsonValue, strict: boolean): Result
           `Missing fact ${result.pointer ?? `${scope.pointer}${path === '' ? '' : pointerOf(path)}`}`,
         );
       return withEvidence(unknown(), result.reads);
+    }
+    if (op === 'ref') {
+      const { collection, keyMember, keyValue } = refExpression(args);
+      const collectionResult = resolvePointer(collection);
+      if (collectionResult.absent) {
+        if (strict)
+          throw new JsonLogicError('MISSING_FACT', `Missing fact ${collectionResult.pointer}`);
+        return unknown(undefined, collectionResult.reads);
+      }
+      if (collectionResult.value === UNKNOWN) return collectionResult;
+      if (!Array.isArray(collectionResult.value))
+        throw new JsonLogicError('INVALID_OPERAND', `ref collection ${collection} must be a list`);
+      const keyResult = evaluate(keyValue, scope, argumentPointer(2));
+      if (keyResult.value === UNKNOWN) return unknownFrom([collectionResult, keyResult]);
+      if (
+        (typeof keyResult.value !== 'string' && typeof keyResult.value !== 'number') ||
+        (typeof keyResult.value === 'number' && !Number.isFinite(keyResult.value))
+      )
+        throw new JsonLogicError(
+          'INVALID_OPERAND',
+          'ref key value must be a string or finite number',
+        );
+      const matches: JsonValue[] = [];
+      for (const [index, item] of collectionResult.value.entries()) {
+        spend();
+        if (item === null || typeof item !== 'object' || Array.isArray(item))
+          throw new JsonLogicError(
+            'INVALID_OPERAND',
+            `ref element at index ${index} must be an object`,
+          );
+        if (Object.hasOwn(item, keyMember) && item[keyMember] === keyResult.value)
+          matches.push(item);
+      }
+      if (matches.length > 1)
+        throw new JsonLogicError(
+          'AMBIGUOUS_REFERENCE',
+          `ref ${collection} has ${matches.length} matching elements`,
+        );
+      if (matches.length === 0) return known(null, readsOf([collectionResult, keyResult]));
+      return known(
+        copyJson(matches[0]!, 'NON_JSON_RESULT', MAX_EXPRESSION_DEPTH, MAX_VALUE_NODES, spend),
+        readsOf([collectionResult, keyResult]),
+      );
     }
     if (op === 'and' || op === 'or') {
       const terms: Result[] = [];
@@ -693,6 +788,8 @@ function run(expression: JsonValue, context: JsonValue, strict: boolean): Result
               data: null,
               root: false,
               pointer: `${sourcePrefix}/${index}`,
+              rootData: scope.rootData,
+              element: item,
               locals: { current: known(item), accumulator },
             },
             argumentPointer(1),
@@ -709,6 +806,8 @@ function run(expression: JsonValue, context: JsonValue, strict: boolean): Result
             data: item,
             root: false,
             pointer: `${sourcePrefix}/${index}`,
+            rootData: scope.rootData,
+            element: item,
           },
           argumentPointer(1),
         );
@@ -874,4 +973,57 @@ export function truthResult(expression: JsonValue, context: JsonValue): TruthRes
   return evidence.length
     ? { value, boundedReads: [...new Set(evidence)].sort(comparePointers) }
     : { value };
+}
+
+type ExplanationClause = { expression: JsonValue; value: TruthValue };
+
+function clauseValue(expression: JsonValue, context: JsonValue): TruthValue {
+  return truthResult(expression, context).value;
+}
+
+function decisiveClauses(expression: JsonValue, context: JsonValue): ExplanationClause[] {
+  const entry = operation(expression);
+  if (!entry || (entry.op !== 'and' && entry.op !== 'or'))
+    return [{ expression, value: clauseValue(expression, context) }];
+  const values = entry.args.map((arg) => clauseValue(arg, context));
+  const whole = clauseValue(expression, context);
+  let selected: JsonValue[];
+  if (entry.op === 'and') {
+    if (whole === false) {
+      const firstFalse = values.findIndex((value) => value === false);
+      selected = [entry.args[firstFalse]!];
+    } else if (whole === true) selected = entry.args;
+    else selected = entry.args.filter((_, index) => values[index] === 'unknown');
+  } else if (whole === true) {
+    const firstTrue = values.findIndex((value) => value === true);
+    selected = [entry.args[firstTrue]!];
+  } else if (whole === false) selected = entry.args;
+  else selected = entry.args.filter((_, index) => values[index] === 'unknown');
+  return selected.flatMap((child) => decisiveClauses(child, context));
+}
+
+function boundedClause(expression: JsonValue): string {
+  const text = canonicalize(expression);
+  if (text.length <= 512) return text;
+  let end = 512;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end--;
+  return `${text.slice(0, end)}...`;
+}
+
+export function explainResult(expression: JsonValue, context: JsonValue): string {
+  const clauses = decisiveClauses(expression, context).map(
+    ({ expression: clause, value }) => `${boundedClause(clause)} is ${value}`,
+  );
+  let result = clauses[0] ?? '';
+  for (let index = 1; index < clauses.length; index++) {
+    const addition = `; ${clauses[index]!}`;
+    if (result.length + addition.length <= 2048) result += addition;
+    else {
+      const remaining = clauses.length - index;
+      result += `; and ${remaining} more clauses`;
+      break;
+    }
+  }
+  return result;
 }

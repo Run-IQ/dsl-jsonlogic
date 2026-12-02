@@ -1,4 +1,4 @@
-import { comparePointers, formatPointer } from '@run-iq/spec/canonical';
+import { comparePointers, formatPointer, parsePointer } from '@run-iq/spec/canonical';
 /** JSON values accepted and returned by the standalone evaluator. */
 export type JsonValue =
   null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -15,7 +15,8 @@ export type JsonLogicErrorCode =
   | 'INVALID_PATH'
   | 'PENDING_OUTPUT'
   | 'INVALID_RESULT'
-  | 'LIMIT_EXCEEDED';
+  | 'LIMIT_EXCEEDED'
+  | 'AMBIGUOUS_REFERENCE';
 export class JsonLogicError extends Error {
   readonly name = 'JsonLogicError';
   constructor(
@@ -226,6 +227,7 @@ const arities: Record<string, readonly [number, number]> = {
   map: [2, 2],
   filter: [2, 2],
   reduce: [2, 3],
+  ref: [3, 3],
 };
 export function varPath(args: JsonValue[]): string {
   if (!args.length) return '';
@@ -239,6 +241,32 @@ export function varPath(args: JsonValue[]): string {
     'INVALID_EXPRESSION',
     'var path must be a string or a non-negative safe integer',
   );
+}
+export interface RefExpression {
+  collection: string;
+  keyMember: string;
+  keyValue: JsonValue;
+}
+export function refExpression(args: JsonValue[]): RefExpression {
+  const collection = args[0];
+  const keyMember = args[1];
+  if (
+    typeof collection !== 'string' ||
+    collection.length === 0 ||
+    !collection.startsWith('/') ||
+    typeof keyMember !== 'string' ||
+    keyMember.length === 0
+  )
+    throw new JsonLogicError('INVALID_EXPRESSION', 'ref requires a non-empty pointer and member');
+  let segments: string[];
+  try {
+    segments = parsePointer(collection);
+  } catch {
+    throw new JsonLogicError('INVALID_EXPRESSION', `Invalid ref collection pointer ${collection}`);
+  }
+  if (segments.includes('-'))
+    throw new JsonLogicError('INVALID_EXPRESSION', 'A ref collection cannot contain a - segment');
+  return { collection, keyMember, keyValue: args[2]! };
 }
 export function prepareExpression(input: unknown): JsonValue {
   const expression = copyJson(
@@ -262,6 +290,9 @@ export function prepareExpression(input: unknown): JsonValue {
     if (op === 'var') {
       varPath(args);
       if (args.length === 2) visit(args[1]!);
+    } else if (op === 'ref') {
+      const ref = refExpression(args);
+      visit(ref.keyValue);
     } else args.forEach(visit);
   };
   visit(expression);
@@ -279,8 +310,14 @@ export function requiredVariables(expression: JsonValue): string[] {
     const { op, args } = entry;
     if (op === 'var') {
       const path = varPath(args);
-      if (!scoped && path !== '' && args.length < 2) found.add(pointerOf(path));
+      const first = path.split('.')[0] ?? '';
+      if ((!scoped || first.startsWith('$')) && path !== '' && args.length < 2)
+        found.add(pointerOf(path));
       if (args.length === 2) visit(args[1]!, scoped);
+    } else if (op === 'ref') {
+      const ref = refExpression(args);
+      found.add(ref.collection);
+      visit(ref.keyValue, scoped);
     } else args.forEach((arg, i) => visit(arg, scoped || (SCOPED.has(op) && i === 1)));
   };
   visit(expression, false);

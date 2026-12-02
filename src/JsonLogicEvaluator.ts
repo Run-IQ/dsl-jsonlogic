@@ -17,7 +17,7 @@ import {
   MAX_VALUE_NODES,
 } from './expression.js';
 import type { JsonValue } from './expression.js';
-import { truthResult, computeResult, booleanResult } from './truth.js';
+import { truthResult, computeResult, booleanResult, explainResult } from './truth.js';
 import type { TruthResult } from './truth.js';
 
 /**
@@ -75,6 +75,10 @@ export class JsonLogicEvaluator implements DSLEvaluator {
     return truthResult(prepareExpression(expression), prepareContext(context));
   }
 
+  explain(expression: unknown, context: Record<string, unknown>): string {
+    return explainResult(prepareExpression(expression), prepareContext(context));
+  }
+
   describeSyntax(): DSLSyntaxDoc {
     return {
       description:
@@ -104,6 +108,18 @@ export class JsonLogicEvaluator implements DSLEvaluator {
           name: 'if',
           description: 'Conditional (ternary)',
           syntax: '{ "if": [cond, then, else] }',
+        },
+        {
+          name: 'ref',
+          description: 'Select one object from a root collection by strict member equality',
+          syntax: '{ "ref": ["/collection", "member", keyValue] }',
+        },
+        {
+          name: 'scoped-$',
+          description:
+            'In iterator bodies, $-rooted vars read the root context; an ambiguous element member is refused',
+          syntax:
+            '{ "some": [collection, { ">": [{ "var": "amount" }, { "var": "$dates.limit" }] }] }',
         },
       ],
       examples: [
