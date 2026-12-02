@@ -174,6 +174,15 @@ audited sub-PRs of about 800 diff lines or fewer. Zero findings, RED first, a
 mutation for each safety rule and a Fail-closed section remain mandatory. Lanes
 stay busy and never share a repository; a free lane takes the next unblocked job.
 
+### DECISION: machine takeover when work stalls, 15 November 2026
+
+[Machine session: DECISION (all lanes)](https://github.com/Run-IQ/.github/issues/1#issuecomment-6890527790).
+The machine session takes over a piece of work after two audit rounds without a
+score gain, or when the same family of findings returns. It announces the
+takeover, names the files the lane must not touch while it works, and leaves the
+rest of the task with the lane. Its code receives an independent review like any
+other pull request.
+
 ### Earlier decisions recorded by the machine session
 
 The [Job 4b decision inventory](https://github.com/Run-IQ/.github/issues/1#issuecomment-6583350273)
@@ -261,7 +270,72 @@ remaining merge order still holds: 9L, then spec#4, then lane A's core follow-up
 then the machine session posts the next jobs. Lanes A and B reread their repo's
 `CLAUDE.md` and their PR if restarted, and receive their audits on their PRs.
 
-## 6. Future decisions
+## 6. Lessons from the audits
+
+Check every pull request against every lesson before posting "ready for audit"
+or "fixes pushed", and say in the pull request body that the check was done. Add
+new lessons when the machine session posts them for all lanes.
+
+### Boundaries and inputs
+
+1. **One entry point per boundary.** Everything from outside (caller, plugin,
+   DSL, storage adapter or callback) goes through one copier before any other
+   code reads it. A test generates the entry-point inventory from the exports.
+2. **Own data properties only.** Never read an inherited property, run a getter
+   or Proxy trap after the copy, or trust a caller's `length`.
+3. **Never call `then`, `toString`, `valueOf` or `Symbol.toPrimitive` on a foreign
+   value.** Refuse a thenable without calling it. Describe values through
+   captured built-ins.
+4. **No `instanceof` to classify a foreign object.** Recognise engine-owned
+   objects by identity in a `WeakSet` filled after the object is complete and
+   frozen.
+5. **Built-ins are captured at load.** Keep the capture in `intrinsics.ts` and
+   enforce it with a lint rule that has its own test.
+
+### Values and semantics
+
+6. **No coercion, ever.** Each operator has a domain; anything outside it is a
+   named error. `null - 1`, `'12px' + 0` and truthiness are guesses.
+7. **One semantics for one question.** Functions that answer the same question,
+   including known versus bounded values and `evaluate` versus `evaluateTruth`,
+   share one implementation and an agreement-table test.
+8. **Absent is not a value.** Never replace a missing fact with a default,
+   `null`, `0`, `""` or an empty list unless the rule says so. A pending value is
+   not an absent one.
+9. **Decimals are compared exactly through spec.** Decimal-string arithmetic is
+   unsupported until spec exports it; never write a second decimal implementation.
+10. **Equality is structural** on canonical JSON, never by reference.
+
+### Errors
+
+11. **Nothing raw reaches the caller.** Every error is an exported engine class,
+    deep-frozen, with bounded text and a declared total. This includes exported
+    helpers and error constructors.
+12. **A failure is never dropped.** Keep every failure, in order, as bounded
+    text.
+13. **A callback is synchronous** unless the spec says otherwise. An async
+    return is a named error and can never crash the process; test the exit code.
+14. **Every option is checked.** Refuse unknown keys at any depth, wrong types,
+    and fractions where integers are expected.
+
+### Limits
+
+15. **Every work budget is declared and tested:** size, depth, steps and text
+    length. Include shared subtrees, which can make work grow exponentially.
+
+### Process
+
+16. **Claims are evidence.** Back every sentence in the pull request body, such
+    as mutants caught, no trap or single entry point, with a test or replayed
+    probe. A contradicted claim is a finding.
+17. **Replay every earlier probe** from the audit reports against the current
+    head before posting fixes, and paste the result.
+18. **Rulings are not optional.** Do not leave a ruled item aside. Ask for a new
+    ruling when one seems wrong.
+19. **Fix the class, not the instance.** When a finding returns in another place,
+    find every place of that kind and fix them all with an enumerating test.
+
+## 7. Future decisions
 
 Every owner decision posted by the machine session on #1 starts with
 `Machine session: DECISION`. Read it and add it to this Owner decisions section

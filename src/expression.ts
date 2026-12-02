@@ -10,6 +10,11 @@ export type JsonLogicErrorCode =
   | 'EVALUATION_FAILED'
   | 'INCOMPARABLE'
   | 'MISSING_FACT'
+  | 'INVALID_OPERAND'
+  | 'NOT_YET_SUPPORTED'
+  | 'INVALID_PATH'
+  | 'PENDING_OUTPUT'
+  | 'INVALID_RESULT'
   | 'LIMIT_EXCEEDED';
 export class JsonLogicError extends Error {
   readonly name = 'JsonLogicError';
@@ -44,9 +49,13 @@ export function copyJson(
     throw failure;
   }
   const active = new WeakSet<object>();
-  const snapshots = new WeakMap<object, { value: JsonValue; height: number; size: number }>();
+  const snapshots = new WeakMap<
+    object,
+    { value: JsonValue; height: number; size: number; weight: number }
+  >();
   const sizes = new WeakMap<object, number>();
   const heights = new WeakMap<object, number>();
+  const weights = new WeakMap<object, number>();
   const walk = (value: unknown, depth: number, path: string): JsonValue => {
     if (spend) {
       try {
@@ -59,8 +68,13 @@ export function copyJson(
       failure = new JsonLogicError('LIMIT_EXCEEDED', `JSON exceeds maximum nodes of ${maxNodes}`);
       throw failure;
     }
-    if (value === null || typeof value === 'boolean' || typeof value === 'string') return value;
-    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (value === null || typeof value === 'boolean') return value;
+    if (typeof value === 'string') {
+      if (hasLoneSurrogate(value)) fail(`${path || '/'} contains a lone surrogate`);
+      return value;
+    }
+    if (typeof value === 'number' && Number.isFinite(value))
+      return Object.is(value, -0) ? 0 : value;
     if (typeof value !== 'object' || value === null) fail(`${path || '/'} is not JSON`);
     if (depth >= maxDepth) fail(`JSON exceeds maximum depth of ${maxDepth} at ${path || '/'}`);
     if (active.has(value)) fail(`JSON cycle at ${path || '/'}`);
@@ -70,7 +84,7 @@ export function copyJson(
         fail(`JSON exceeds maximum depth of ${maxDepth} at ${path || '/'}`);
       if (spend) {
         try {
-          spend(cached.size - 1);
+          spend(cached.weight - 1);
         } catch {
           failBudget();
         }
@@ -99,9 +113,11 @@ export function copyJson(
     let entries = 0;
     let height = 1;
     let size = 1;
+    let weight = 1;
     for (const key of keys) {
       if (array && key === 'length') continue;
       if (typeof key !== 'string') fail(`Symbol key at ${path || '/'}`);
+      if (hasLoneSurrogate(key)) fail(`${path || '/'} has a key containing a lone surrogate`);
       const descriptor = descriptors[key]!;
       const at = `${path}/${escapeSegment(key)}`;
       if (!descriptor.enumerable || !Object.hasOwn(descriptor, 'value'))
@@ -112,6 +128,12 @@ export function copyJson(
       if (child !== null && typeof child === 'object')
         height = Math.max(height, 1 + heights.get(child)!);
       size += child !== null && typeof child === 'object' ? sizes.get(child)! : 1;
+      weight +=
+        child !== null && typeof child === 'object'
+          ? weights.get(child)!
+          : typeof child === 'string'
+            ? 1 + child.length
+            : 1;
       Object.defineProperty(result, key, {
         value: child,
         enumerable: true,
@@ -124,7 +146,8 @@ export function copyJson(
     active.delete(value);
     heights.set(result, height);
     sizes.set(result, size);
-    snapshots.set(value, { value: result, height, size });
+    weights.set(result, weight);
+    snapshots.set(value, { value: result, height, size, weight });
     return result;
   };
   try {
@@ -133,6 +156,17 @@ export function copyJson(
     if (failure !== undefined && error === failure) throw failure;
     throw new JsonLogicError(code, 'JSON could not be inspected');
   }
+}
+function hasLoneSurrogate(text: string): boolean {
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      index++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) return true;
+  }
+  return false;
 }
 export const escapeSegment = (segment: string): string =>
   segment.replace(/~/g, '~0').replace(/\//g, '~1');

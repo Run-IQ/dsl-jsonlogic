@@ -12,7 +12,7 @@ describe('compute', () => {
   });
   it.each([{ '/': [0, 0] }, { '/': [1, 0] }])('refuses non-JSON result %j', (expression) => {
     expect(() => evaluator.compute(expression, {})).toThrowError(
-      expect.objectContaining({ name: 'JsonLogicError', code: 'NON_JSON_RESULT' }),
+      expect.objectContaining({ name: 'JsonLogicError', code: 'INVALID_OPERAND' }),
     );
   });
   it.each([undefined, NaN, { x: undefined }, { x: () => 1 }, { x: new Date() }])(
@@ -29,12 +29,16 @@ describe('compute', () => {
     result.push(3);
     expect(context).toEqual({ items: [1, 2] });
   });
-  it('keeps the existing two-valued evaluation behaviour', () => {
-    expect(evaluator.evaluate(undefined, {})).toBe(false);
-    expect(evaluator.evaluate([], {})).toBe(true);
-    expect(evaluator.evaluate(NaN, {})).toBe(false);
+  it('keeps evaluate restricted to known booleans', () => {
+    expect(() => evaluator.evaluate(undefined, {})).toThrowError(
+      expect.objectContaining({ code: 'INVALID_EXPRESSION' }),
+    );
+    expect(evaluator.evaluate([], {})).toBe(false);
+    expect(() => evaluator.evaluate(NaN, {})).toThrowError(
+      expect.objectContaining({ code: 'INVALID_EXPRESSION' }),
+    );
   });
-  it('advertises binary arithmetic and three-valued logic', () => {
+  it('advertises exact decimal comparison and three-valued logic', () => {
     expect(evaluator.capabilities).toEqual({
       exactDecimals: true,
       threeValued: true,

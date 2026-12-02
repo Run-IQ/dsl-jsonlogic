@@ -66,11 +66,11 @@ basic.value; // 0
 basic.skippedRules[0].reason; // 'CONDITION_FALSE'
 ```
 
-`var` reads from the evaluation's `data`, with dot notation for nested fields. All standard JSONLogic operators are available (`==`, `>`, `and`, `or`, `!`, `in`, `if`, arithmetic, ...), except `log`, which is disabled.
+`var` reads from the evaluation's `data`, with dot notation for nested fields. The supported operators are validated before evaluation; `log` is disabled. Operators use the fail-closed operand domains documented below and never apply JSONLogic's coercions.
 
 ## Behaviour
 
-- `evaluate(expression, data)` returns a boolean; unresolved truth becomes false. See the API below for comparisons and missing facts.
+- `evaluate(expression, data)` returns a boolean. Unknown or non-boolean results are refused with `INVALID_RESULT`.
 - Expressions nested more than 50 levels deep are rejected.
 - If an expression throws, the engine skips the rule with reason `DSL_ERROR`.
 - `describeSyntax()` returns the supported operators and examples, used by tooling and LLM prompts.
@@ -119,11 +119,22 @@ Two numeric values compare with spec's `compareOutputValues`; numbers use their
 shortest decimal spelling, expanded out of exponent notation when mixed with a
 decimal string, matching spec's decimal conversion. No decimal string is converted
 to a binary number for comparison. Equality (`==`, `!=`, `===`, `!==`) compares two
-numbers/decimals by exact decimal value; all other pairs use strict equality
-without coercion.
+numbers/decimals by exact decimal value. Other JSON values use structural equality
+through spec's canonical JSON, without coercion or reference identity.
+
+Arithmetic (`+`, `-`, `*`, `/`, `%`, `min`, `max`) accepts finite JavaScript
+numbers only. Canonical decimal strings are refused with `NOT_YET_SUPPORTED`
+until spec exports decimal arithmetic. Non-finite results are refused and `-0`
+is returned as `0`. `cat` accepts strings and finite numbers, formatting numbers
+with their shortest canonical decimal spelling, including exponent expansion.
+`substr` requires a string and integer indexes. `in` performs substring search
+for two strings or list membership using the same structural equality as `==`.
+Iterators require a list. Every domain error is named and no value is coerced.
 
 An output without a value and with an entry in `$bounds` is pending. Its default
-is not used, and `missing` is unknown. `$bounds.x` holds `{ min, max }`, with at
+is not used, and `missing` is unknown. Reading `$outputs` or the root as a whole
+is also pending while any bounded output lacks a value; `compute` reports
+`PENDING_OUTPUT`. `$bounds.x` holds `{ min, max }`, with at
 least one endpoint: finite numbers or canonical decimal strings. A comparison
 is decided only when every admissible value gives the same answer. `$bounds` and
 `$outputs` must be objects; every bound is checked up front, including unused
@@ -139,9 +150,9 @@ evaluator.evaluateTruth(
 
 `boundedReads` lists only bounds that contributed to the returned boolean, sorted
 by spec pointer order without duplicates. Unknown results omit it. `evaluate`
-returns a boolean and maps unknown to false. Its historical boundary conversions
-retain `false` for literal `undefined`/`NaN` and `true` for a literal empty array;
-inside expressions empty arrays follow JSONLogic truth semantics.
+accepts only known boolean results; an empty list follows JSONLogic truth semantics
+and is false. Invalid input, unknown truth and every other non-boolean result are
+refused rather than converted.
 
 Every call validates and snapshots the complete expression before execution.
 Contexts must be JSON objects. Cycles, holes, accessors, symbols, non-enumerable
@@ -149,7 +160,10 @@ properties and non-plain objects are refused; getters are never run. Shared
 objects are snapshotted once and charged at every expanded reference. A one-key
 object is an operator; zero-key or multi-key literal objects remain data. Unknown
 operators, malformed arguments and invalid read paths are refused even in an
-unchosen branch. Results cannot contain `undefined`, `NaN` or infinity.
+unchosen branch. Array paths accept only canonical in-range indexes. Strings are
+leaves; their `length` and characters are not facts. Results cannot contain
+`undefined`, `NaN`, infinity or lone UTF-16 surrogates. Context strings and keys
+obey the same I-JSON rule.
 
 Frozen `capabilities` has exactly `exactDecimals: true`, `threeValued: true` and a
 frozen `limits` object. The limits default to `maxNodes: 100000`, `maxDepth: 50`
@@ -161,10 +175,14 @@ during intermediate validation (plus each text code unit). Exceeding a node/work
 budget throws `LIMIT_EXCEEDED`; depth overflow throws the appropriate input/result
 error. There is no truncation.
 
+Here `exactDecimals: true` means exact comparison between numbers and canonical
+decimal strings. Decimal-string arithmetic is not yet supported.
+
 Errors are `JsonLogicError` with a named `code`: `INVALID_EXPRESSION`,
-`INVALID_CONTEXT`, `INVALID_BOUNDS`, `NON_JSON_RESULT`, `EVALUATION_FAILED`,
-`MISSING_FACT`, `INCOMPARABLE` or `LIMIT_EXCEEDED`. The JSON and truth types are
-exported with the evaluator.
+`INVALID_CONTEXT`, `INVALID_BOUNDS`, `INVALID_OPERAND`, `INVALID_PATH`,
+`INVALID_RESULT`, `NOT_YET_SUPPORTED`, `PENDING_OUTPUT`, `NON_JSON_RESULT`,
+`EVALUATION_FAILED`, `MISSING_FACT`, `INCOMPARABLE` or `LIMIT_EXCEEDED`. The JSON
+and truth types are exported with the evaluator.
 
 ## Development
 

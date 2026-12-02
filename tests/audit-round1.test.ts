@@ -65,7 +65,7 @@ describe('audit round 1 regressions', () => {
     (path) => {
       for (const value of [[], 'x'])
         expect(() => e.compute({ var: `x.${path}` }, { x: value })).toThrowError(
-          error('MISSING_FACT'),
+          error('INVALID_PATH'),
         );
     },
   );
@@ -138,7 +138,7 @@ describe('audit round 1 regressions', () => {
   });
   it('L9 refuses a native operator failure by name', () => {
     expect(() => e.compute({ cat: [{ var: 'object' }] }, { object: { a: 1 } })).toThrowError(
-      error('EVALUATION_FAILED'),
+      error('INVALID_OPERAND'),
     );
   });
   it('L9 snapshots truth context and rejects symbols and nonobject contexts', () => {
@@ -274,7 +274,7 @@ it('enforces node limits on wide unshared trees with a margin', () => {
     error('LIMIT_EXCEEDED'),
   );
 });
-it('preserves strict object identity across validated native operations', () => {
+it('preserves structural object equality across validated native operations', () => {
   const expression = {
     '===': [{ var: 'x' }, { reduce: [{ merge: [[{ var: 'x' }]] }, { var: 'current' }, null] }],
   };

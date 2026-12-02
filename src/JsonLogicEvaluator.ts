@@ -17,7 +17,7 @@ import {
   MAX_VALUE_NODES,
 } from './expression.js';
 import type { JsonValue } from './expression.js';
-import { truthResult, computeResult } from './truth.js';
+import { truthResult, computeResult, booleanResult } from './truth.js';
 import type { TruthResult } from './truth.js';
 
 /**
@@ -52,6 +52,7 @@ export function getDepth(expr: unknown): number {
 export class JsonLogicEvaluator implements DSLEvaluator {
   readonly dsl = 'jsonlogic' as const;
   readonly version = VERSION;
+  /** Exact comparison of numbers and canonical decimal strings; decimal arithmetic is unsupported. */
   readonly capabilities = Object.freeze({
     exactDecimals: true,
     threeValued: true,
@@ -125,12 +126,6 @@ export class JsonLogicEvaluator implements DSLEvaluator {
   }
 
   evaluate(expression: unknown, context: Record<string, unknown>): boolean {
-    // Retain the historical falsy primitive and empty-array conversion at this two-valued boundary.
-    if (expression === undefined || (typeof expression === 'number' && Number.isNaN(expression)))
-      return false;
-    const checked = prepareExpression(expression);
-    const data = prepareContext(context);
-    if (Array.isArray(checked) && checked.length === 0) return true;
-    return truthResult(checked, data).value === true;
+    return booleanResult(prepareExpression(expression), prepareContext(context));
   }
 }

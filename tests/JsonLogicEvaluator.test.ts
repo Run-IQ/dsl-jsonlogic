@@ -50,9 +50,10 @@ describe('JsonLogicEvaluator', () => {
     expect(evaluator.evaluate(expression, { regime: 'forfait', revenue: 100 })).toBe(false);
   });
 
-  it('handles invalid expression gracefully (returns false)', () => {
-    // null expression -> falsy -> false
-    expect(evaluator.evaluate(null, {})).toBe(false);
+  it('refuses a non-boolean result', () => {
+    expect(() => evaluator.evaluate(null, {})).toThrowError(
+      expect.objectContaining({ code: 'INVALID_RESULT' }),
+    );
   });
 
   it('throws on invalid operator', () => {
@@ -73,44 +74,54 @@ describe('JsonLogicEvaluator', () => {
   });
 
   describe('edge cases', () => {
-    it('undefined expression → false', () => {
-      expect(evaluator.evaluate(undefined, {})).toBe(false);
+    it('undefined expression is invalid', () => {
+      expect(() => evaluator.evaluate(undefined, {})).toThrowError(
+        expect.objectContaining({ code: 'INVALID_EXPRESSION' }),
+      );
     });
 
-    it('empty object {} → false', () => {
-      // An empty object has no operator, json-logic-js returns {}
-      // which is truthy, but we document the actual behavior
-      const result = evaluator.evaluate({}, {});
-      // Empty object is treated as truthy by Boolean({})
-      expect(result).toBe(true);
+    it('empty object is not a boolean result', () => {
+      expect(() => evaluator.evaluate({}, {})).toThrowError(
+        expect.objectContaining({ code: 'INVALID_RESULT' }),
+      );
     });
 
-    it('missing variable {var: "nonexistent"} → false', () => {
+    it('missing variable gives an unknown result', () => {
       const expression = { var: 'nonexistent' };
       // json-logic-js returns null for missing variables, Boolean(null) = false
-      expect(evaluator.evaluate(expression, { other: 123 })).toBe(false);
+      expect(() => evaluator.evaluate(expression, { other: 123 })).toThrowError(
+        expect.objectContaining({ code: 'INVALID_RESULT' }),
+      );
     });
 
-    it('numeric coercion: 0 → false', () => {
-      // A literal 0 as expression → Boolean(0) = false
-      expect(evaluator.evaluate(0, {})).toBe(false);
+    it('does not coerce numeric zero', () => {
+      expect(() => evaluator.evaluate(0, {})).toThrowError(
+        expect.objectContaining({ code: 'INVALID_RESULT' }),
+      );
     });
 
-    it('numeric coercion: 1 → true', () => {
-      expect(evaluator.evaluate(1, {})).toBe(true);
+    it('does not coerce numeric one', () => {
+      expect(() => evaluator.evaluate(1, {})).toThrowError(
+        expect.objectContaining({ code: 'INVALID_RESULT' }),
+      );
     });
 
-    it('string coercion: empty string → false', () => {
-      expect(evaluator.evaluate('', {})).toBe(false);
+    it('does not coerce an empty string', () => {
+      expect(() => evaluator.evaluate('', {})).toThrowError(
+        expect.objectContaining({ code: 'INVALID_RESULT' }),
+      );
     });
 
-    it('string coercion: non-empty string → true', () => {
-      expect(evaluator.evaluate('hello', {})).toBe(true);
+    it('does not coerce a non-empty string', () => {
+      expect(() => evaluator.evaluate('hello', {})).toThrowError(
+        expect.objectContaining({ code: 'INVALID_RESULT' }),
+      );
     });
 
-    it('numeric coercion: NaN → false', () => {
-      // NaN is falsy
-      expect(evaluator.evaluate(NaN, {})).toBe(false);
+    it('refuses NaN', () => {
+      expect(() => evaluator.evaluate(NaN, {})).toThrowError(
+        expect.objectContaining({ code: 'INVALID_EXPRESSION' }),
+      );
     });
 
     it('nested dot-notation {var: "a.b.c"} resolves deep value', () => {
@@ -119,11 +130,13 @@ describe('JsonLogicEvaluator', () => {
       expect(evaluator.evaluate(expression, context)).toBe(true);
     });
 
-    it('nested dot-notation {var: "a.b.c"} returns false when path is missing', () => {
+    it('nested dot-notation {var: "a.b.c"} is unknown when path is missing', () => {
       const expression = { '>': [{ var: 'a.b.c' }, 10] };
       const context = { a: { x: 1 } };
       // Missing path → null, null > 10 → false
-      expect(evaluator.evaluate(expression, context)).toBe(false);
+      expect(() => evaluator.evaluate(expression, context)).toThrowError(
+        expect.objectContaining({ code: 'INVALID_RESULT' }),
+      );
     });
 
     it('determinism: false expression x3 = same result', () => {
@@ -153,11 +166,10 @@ describe('JsonLogicEvaluator', () => {
       expect(r3).toBe(true);
     });
 
-    it('array expression [1,2,3] → true (truthy non-empty array)', () => {
-      // json-logic-js returns the array as-is for a plain array,
-      // Boolean([1,2,3]) is true
-      const result = evaluator.evaluate([1, 2, 3], {});
-      expect(result).toBe(true);
+    it('does not coerce a non-empty array', () => {
+      expect(() => evaluator.evaluate([1, 2, 3], {})).toThrowError(
+        expect.objectContaining({ code: 'INVALID_RESULT' }),
+      );
     });
 
     it('deeply nested expression exceeding max depth → throws', () => {

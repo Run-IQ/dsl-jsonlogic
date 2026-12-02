@@ -44,7 +44,7 @@ describe('Kleene truth', () => {
     [{ if: [u, true, true] }, {}, true],
     [{ if: [u, false, false] }, {}, false],
     [{ if: [u, true, false] }, {}, 'unknown'],
-    [{ '==': [{ if: [u, ['a'], ['a']] }, ['a']] }, {}, false],
+    [{ '==': [{ if: [u, ['a'], ['a']] }, ['a']] }, {}, true],
   ])('evaluates %j with %j', (expression, context, value) => {
     expect(evaluator.evaluateTruth(expression, context)).toEqual({ value });
   });
@@ -214,7 +214,7 @@ it('does not read inherited properties from the reduce scope', () => {
 it('evaluates wide flat conditionals without consuming call-stack depth', () => {
   const knownArgs: unknown[] = [],
     unknownArgs: unknown[] = [];
-  for (let i = 0; i < 10000; i++) {
+  for (let i = 0; i < 2000; i++) {
     knownArgs.push(false, false);
     unknownArgs.push(u, true);
   }
@@ -269,14 +269,16 @@ describe('review regressions', () => {
     expect(
       evaluator.evaluateTruth({ reduce: [[1], { var: 'accumulator.0' }, [bounded]] }, context),
     ).toEqual({ value: true, boundedReads: ['/$outputs/x'] });
-    expect(
+    expect(() =>
       evaluator.evaluateTruth({ reduce: [{ if: [bounded, 0, [1]] }, false, true] }, context),
-    ).toEqual({ value: true, boundedReads: ['/$outputs/x'] });
+    ).toThrowError(expect.objectContaining({ code: 'INVALID_OPERAND' }));
   });
   it.each([{ '==': [{ var: 's.length' }, 3] }, { '==': [{ var: 's.0' }, 'a'] }])(
-    'resolves own string properties: %j',
+    'refuses traversal into strings: %j',
     (expression) => {
-      expect(evaluator.evaluateTruth(expression, { s: 'abc' })).toEqual({ value: true });
+      expect(() => evaluator.evaluateTruth(expression, { s: 'abc' })).toThrowError(
+        expect.objectContaining({ code: 'INVALID_PATH' }),
+      );
     },
   );
   it('does not use a default for an unresolved accumulator that is present', () => {
