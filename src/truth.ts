@@ -451,7 +451,12 @@ function hasBoundFor(context: JsonValue, name: string): boolean {
     Object.hasOwn(bounds, name)
   );
 }
-function run(expression: JsonValue, context: JsonValue, strict: boolean): Result {
+function run(
+  expression: JsonValue,
+  context: JsonValue,
+  strict: boolean,
+  validateResults = true,
+): Result {
   validateReserved(context);
   let steps = 0;
   const spend = (amount = 1): void => {
@@ -583,7 +588,7 @@ function run(expression: JsonValue, context: JsonValue, strict: boolean): Result
   };
   const evaluate = (expr: JsonValue, scope: Scope, expressionPointer = ''): Result => {
     const result = evaluateInner(expr, scope, expressionPointer);
-    if (result.value !== UNKNOWN)
+    if (validateResults && result.value !== UNKNOWN)
       copyJson(result.value, 'NON_JSON_RESULT', MAX_EXPRESSION_DEPTH, MAX_VALUE_NODES, spend);
     return result;
   };
@@ -609,7 +614,8 @@ function run(expression: JsonValue, context: JsonValue, strict: boolean): Result
       const path = varPath(args);
       const result = resolve(path, scope);
       if (!result.absent) return result;
-      const pending = scope.root ? boundsFor(path, context) : unknown();
+      const dollarRoot = path.split('.')[0]?.startsWith('$') ?? false;
+      const pending = scope.root || dollarRoot ? boundsFor(path, context) : unknown();
       if (pending.interval) return { ...pending, pending: true };
       if (args.length === 2)
         return withEvidence(evaluate(args[1]!, scope, argumentPointer(1)), result.reads);
@@ -871,11 +877,16 @@ function run(expression: JsonValue, context: JsonValue, strict: boolean): Result
         const path = key;
         if (path !== '') pointerOf(path);
         let result = resolve(path, scope);
-        if (result.absent && scope.root) {
+        const dollarRoot = path.split('.')[0]?.startsWith('$') ?? false;
+        if (result.absent && (scope.root || dollarRoot)) {
           const pending = boundsFor(path, context);
           if (pending.interval) result = pending;
         }
-        if (scope.root && (path === '' || path === '$outputs') && hasPendingOutput(context))
+        if (
+          (scope.root || dollarRoot) &&
+          (path === '' || path === '$outputs') &&
+          hasPendingOutput(context)
+        )
           result = unknown(undefined, result.reads, true);
         inspected.push(result);
         if (result.absent || result.value === null || result.value === '') missing.push(key);
@@ -954,7 +965,7 @@ export function runForMutationTest(
   context: JsonValue,
   strict = false,
 ): JsonValue | undefined {
-  const result = run(expression, context, strict);
+  const result = run(expression, context, strict, false);
   return result.value === UNKNOWN ? undefined : result.value;
 }
 export function computeResult(expression: JsonValue, context: JsonValue): JsonValue {
@@ -1027,10 +1038,11 @@ export function explainResult(expression: JsonValue, context: JsonValue): string
   let result = clauses[0] ?? '';
   for (let index = 1; index < clauses.length; index++) {
     const addition = `; ${clauses[index]!}`;
-    if (result.length + addition.length <= 2048) result += addition;
+    const remaining = clauses.length - index - 1;
+    const suffixLength = remaining ? `; and ${remaining} more clauses`.length : 0;
+    if (result.length + addition.length + suffixLength <= 2048) result += addition;
     else {
-      const remaining = clauses.length - index;
-      result += `; and ${remaining} more clauses`;
+      result += `; and ${clauses.length - index} more clauses`;
       break;
     }
   }

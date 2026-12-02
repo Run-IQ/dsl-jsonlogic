@@ -117,7 +117,8 @@ non-empty member name, and the key value is any expression. Matching uses
 strict equality with no coercion. No match returns `null`; multiple matches
 refuse with `AMBIGUOUS_REFERENCE`. A missing collection is `MISSING_FACT` for
 `compute` and unknown for `evaluateTruth`; a pending output is
-`PENDING_OUTPUT` for `compute` and unknown for `evaluateTruth`.
+`PENDING_OUTPUT` for `compute` and unknown for `evaluateTruth`; an absent key
+value is also unknown in `evaluateTruth`.
 
 `compute` returns detached JSON. A read without a default of an absent own data
 property throws `MISSING_FACT`, naming the pointer or iterator index. Inherited
@@ -179,8 +180,9 @@ refused rather than converted.
 for example `{"==":[{"var":"country"},"TG"]} is false`. `and` and `or`
 are decomposed according to their three-valued result; every other operator is
 a leaf clause. Each clause is limited to 512 UTF-16 code units and the complete
-text to 2048 code units. The explanation contains only text from the expression
-itself, never values read from the context.
+text to 2048 code units; each clause is followed by ` is <true|false|unknown>`,
+and overflow is written as `; and <n> more clauses`. The explanation contains
+only text from the expression itself, never values read from the context.
 
 Every call validates and snapshots the complete expression before execution.
 Contexts must be JSON objects. Cycles, holes, accessors, symbols, non-enumerable

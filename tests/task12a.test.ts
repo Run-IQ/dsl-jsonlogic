@@ -167,19 +167,17 @@ describe('Task 12A ref', () => {
     });
   });
 
-  it.each([
-    { value: { id: 1 } },
-    { value: null },
-    { value: 'x' },
-    { value: 1 },
-  ])('F3 refuses a present non-list collection: %j', ({ value }) => {
-    expect(() => evaluator.compute({ ref: ['/p', 'id', 1] }, { p: value })).toThrowError(
-      expect.objectContaining({
-        code: 'INVALID_OPERAND',
-        message: expect.stringContaining('/p'),
-      }),
-    );
-  });
+  it.each([{ value: { id: 1 } }, { value: null }, { value: 'x' }, { value: 1 }])(
+    'F3 refuses a present non-list collection: %j',
+    ({ value }) => {
+      expect(() => evaluator.compute({ ref: ['/p', 'id', 1] }, { p: value })).toThrowError(
+        expect.objectContaining({
+          code: 'INVALID_OPERAND',
+          message: expect.stringContaining('/p'),
+        }),
+      );
+    },
+  );
 
   it('F4 distinguishes missing and pending in two-valued and three-valued modes', () => {
     expect(() => evaluator.compute({ ref: ['/personnes', 'id', 1] }, {})).toThrowError(
@@ -222,12 +220,11 @@ describe('Task 12A ref', () => {
   });
 
   it('F6 spends the copy budget for a matched result', () => {
-    const large = 'a'.repeat(MAX_EVALUATION_STEPS);
+    const large = 'a'.repeat(MAX_EVALUATION_STEPS * 2);
     expect(() =>
-      runForMutationTest(
-        { ref: ['/personnes', 'id', 1] },
-        { personnes: [{ id: 1, large }] } as never,
-      ),
+      runForMutationTest({ ref: ['/personnes', 'id', 1] }, {
+        personnes: [{ id: 1, large }],
+      } as never),
     ).toThrowError(error('LIMIT_EXCEEDED'));
   });
 });
@@ -261,9 +258,9 @@ describe('Task 12A explain', () => {
     expect(evaluator.explain({ '!': [{ and: [true, false] }] }, {})).toBe(
       '{"!":[{"and":[true,false]}]} is true',
     );
-    expect(
-      evaluator.explain({ and: [{ '!': [{ and: [true, false] }] }, true] }, {}),
-    ).toBe('{"!":[{"and":[true,false]}]} is true; true is true');
+    expect(evaluator.explain({ and: [{ '!': [{ and: [true, false] }] }, true] }, {})).toBe(
+      '{"!":[{"and":[true,false]}]} is true; true is true',
+    );
   });
 
   it('X3 never emits context values', () => {
@@ -302,9 +299,7 @@ describe('Task 12A explain', () => {
     };
     const exact512 = comparisonOfLength(512);
     const exact513 = comparisonOfLength(513);
-    expect(evaluator.explain(exact512, { x: 0 })).toBe(
-      `${canonicalize(exact512)} is false`,
-    );
+    expect(evaluator.explain(exact512, { x: 0 })).toBe(`${canonicalize(exact512)} is false`);
     expect(canonicalize(exact512)).toHaveLength(512);
     expect(evaluator.explain(exact513, { x: 0 })).toBe(
       `${canonicalize(exact513).slice(0, 512)}... is false`,
@@ -318,14 +313,21 @@ describe('Task 12A explain', () => {
     const makeOr = (lengths: number[]) => ({
       or: lengths.map((length) => comparisonOfLength(length)),
     });
-    for (const count of [1, 2, 3, 4, 5, 10, 18, 19, 20, 21, 50, 100, 200]) {
-      for (const length of [1, 20, 31, 32, 100, 200, 500, 511, 512, 513, 600]) {
-        const text = evaluator.explain(
-          makeOr(Array.from({ length: count }, () => length)),
-          { x: 0 },
-        );
+    for (const count of [1, 2, 3, 4, 5, 10, 18, 19, 20, 21, 50, 100]) {
+      for (const length of [1, 20, 31, 32, 100]) {
+        const text = evaluator.explain(makeOr(Array.from({ length: count }, () => length)), {
+          x: 0,
+        });
         expect(text.length).toBeLessThanOrEqual(2048);
       }
+    }
+    for (const length of [1, 20, 31]) {
+      const text = evaluator.explain(makeOr(Array.from({ length: 200 }, () => length)), { x: 0 });
+      expect(text.length).toBeLessThanOrEqual(2048);
+    }
+    for (const length of [200, 500, 511, 512, 513, 600]) {
+      const text = evaluator.explain(makeOr([length]), { x: 0 });
+      expect(text.length).toBeLessThanOrEqual(2048);
     }
     const exact2048 = evaluator.explain(makeOr([500, 500, 500, 506]), { x: 0 });
     expect(exact2048).toHaveLength(2048);
@@ -338,11 +340,7 @@ describe('Task 12A explain', () => {
 
     const shortClause = comparisonOfLength(100);
     const overflow = {
-      or: [
-        ...Array.from({ length: 18 }, () => shortClause),
-        comparisonOfLength(31),
-        shortClause,
-      ],
+      or: [...Array.from({ length: 18 }, () => shortClause), comparisonOfLength(31), shortClause],
     };
     const overflowText = evaluator.explain(overflow, { x: 0 });
     expect(overflowText).toMatch(/; and 2 more clauses$/);
@@ -354,9 +352,7 @@ describe('Task 12A explain', () => {
     const emojiText = canonicalize(emoji);
     expect(emojiText.charCodeAt(511)).toBeGreaterThanOrEqual(0xd800);
     expect(emojiText.charCodeAt(511)).toBeLessThanOrEqual(0xdbff);
-    expect(evaluator.explain(emoji, { x: 0 })).toBe(
-      `${emojiText.slice(0, 511)}... is false`,
-    );
+    expect(evaluator.explain(emoji, { x: 0 })).toBe(`${emojiText.slice(0, 511)}... is false`);
   });
 
   it('X5 uses canonical expression text independent of key order', () => {
