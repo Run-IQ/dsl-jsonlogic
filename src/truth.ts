@@ -953,8 +953,9 @@ export function runForMutationTest(
   expression: JsonValue,
   context: JsonValue,
   strict = false,
-): void {
-  run(expression, context, strict);
+): JsonValue | undefined {
+  const result = run(expression, context, strict);
+  return result.value === UNKNOWN ? undefined : result.value;
 }
 export function computeResult(expression: JsonValue, context: JsonValue): JsonValue {
   const result = run(expression, context, true);

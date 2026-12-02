@@ -120,6 +120,10 @@ describe('Task 12A ref', () => {
     } finally {
       delete (Object.prototype as Record<string, unknown>).id;
     }
+    const inherited = Object.create({ id: 'p1' }) as { [key: string]: string };
+    expect(
+      runForMutationTest({ ref: ['/personnes', 'id', 'p1'] }, { personnes: [inherited] } as never),
+    ).toBeNull();
     const result = evaluator.compute({ ref: ['/personnes', 'id', 'p2'] }, context) as {
       nom: string;
     };
