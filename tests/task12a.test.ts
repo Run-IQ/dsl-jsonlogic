@@ -3,6 +3,7 @@ import jsonLogic from 'json-logic-js';
 import { canonicalize } from '@run-iq/spec/canonical';
 import { JsonLogicEvaluator } from '../src/index.js';
 import { MAX_EVALUATION_STEPS } from '../src/expression.js';
+import { runForMutationTest } from '../src/truth.js';
 
 const evaluator = new JsonLogicEvaluator();
 const error = (code: string) => expect.objectContaining({ name: 'JsonLogicError', code });
@@ -163,10 +164,10 @@ describe('Task 12A ref', () => {
   });
 
   it('F6 spends one step per examined element', () => {
-    const personnes = Array.from({ length: MAX_EVALUATION_STEPS + 1 }, (_, id) => ({ id }));
-    expect(() =>
-      evaluator.evaluateTruth({ ref: ['/personnes', 'id', -1] }, { personnes }),
-    ).toThrowError(error('LIMIT_EXCEEDED'));
+    const personnes = Array.from({ length: MAX_EVALUATION_STEPS + 1 }, () => ({}));
+    expect(() => runForMutationTest({ ref: ['/personnes', 'id', -1] }, { personnes })).toThrowError(
+      error('LIMIT_EXCEEDED'),
+    );
   });
 });
 

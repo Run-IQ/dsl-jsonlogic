@@ -948,6 +948,14 @@ function run(expression: JsonValue, context: JsonValue, strict: boolean): Result
   };
   return evaluate(expression, root);
 }
+/** Internal mutation-test seam; the package entry point remains the prepared API. */
+export function runForMutationTest(
+  expression: JsonValue,
+  context: JsonValue,
+  strict = false,
+): void {
+  run(expression, context, strict);
+}
 export function computeResult(expression: JsonValue, context: JsonValue): JsonValue {
   const result = run(expression, context, true);
   if (result.value === UNKNOWN && result.pending)
