@@ -53,6 +53,30 @@ describe('Task 12A engine variables', () => {
       ),
     ).toThrowError(expect.not.objectContaining({ message: expect.stringContaining('1') }));
   });
+
+  it('E2 applies root dollar bounds and pending checks inside scoped bodies', () => {
+    const context = { k: [1], $bounds: { x: { min: 0, max: 10 } } };
+    expect(
+      evaluator.evaluateTruth(
+        { some: [{ var: 'k' }, { '>': [{ var: '$outputs.x' }, -1] }] },
+        context,
+      ),
+    ).toEqual({ value: true, boundedReads: ['/$outputs/x'] });
+    expect(() =>
+      evaluator.compute({ map: [{ var: 'k' }, { var: '$outputs.x' }] }, context),
+    ).toThrowError(error('PENDING_OUTPUT'));
+    expect(
+      evaluator.evaluateTruth({ some: [{ var: 'k' }, { missing: ['$outputs.x'] }] }, context),
+    ).toEqual(expect.objectContaining({ value: 'unknown' }));
+  });
+
+  it('E1 sorts and deduplicates dollar-root pointers', () => {
+    expect(
+      evaluator.listVariables({
+        and: [{ var: '$dates.b' }, { var: '$dates.a' }, { var: '$dates.a' }],
+      }),
+    ).toEqual(['/$dates/a', '/$dates/b']);
+  });
 });
 
 describe('Task 12A ref', () => {
@@ -129,6 +153,8 @@ describe('Task 12A ref', () => {
       { ref: ['/personnes', 'id', 'p1'] },
       rawContext as never,
     ) as { nested: { value: number } };
+    expect(detached).not.toBe(rawContext.personnes[0]);
+    expect(detached.nested).not.toBe(rawContext.personnes[0]!.nested);
     detached.nested.value = 2;
     expect(rawContext.personnes[0]!.nested.value).toBe(1);
     const result = evaluator.compute({ ref: ['/personnes', 'id', 'p2'] }, context) as {
@@ -139,6 +165,20 @@ describe('Task 12A ref', () => {
       id: 'p2',
       nom: 'B',
     });
+  });
+
+  it.each([
+    { value: { id: 1 } },
+    { value: null },
+    { value: 'x' },
+    { value: 1 },
+  ])('F3 refuses a present non-list collection: %j', ({ value }) => {
+    expect(() => evaluator.compute({ ref: ['/p', 'id', 1] }, { p: value })).toThrowError(
+      expect.objectContaining({
+        code: 'INVALID_OPERAND',
+        message: expect.stringContaining('/p'),
+      }),
+    );
   });
 
   it('F4 distinguishes missing and pending in two-valued and three-valued modes', () => {
@@ -180,6 +220,16 @@ describe('Task 12A ref', () => {
       error('LIMIT_EXCEEDED'),
     );
   });
+
+  it('F6 spends the copy budget for a matched result', () => {
+    const large = 'a'.repeat(MAX_EVALUATION_STEPS);
+    expect(() =>
+      runForMutationTest(
+        { ref: ['/personnes', 'id', 1] },
+        { personnes: [{ id: 1, large }] } as never,
+      ),
+    ).toThrowError(error('LIMIT_EXCEEDED'));
+  });
 });
 
 describe('Task 12A explain', () => {
@@ -208,49 +258,105 @@ describe('Task 12A explain', () => {
     );
     expect(evaluator.explain({ and: [true, true] }, {})).toBe('true is true; true is true');
     expect(evaluator.explain({ or: [{ var: 'missing' }, true] }, {})).toBe('true is true');
+    expect(evaluator.explain({ '!': [{ and: [true, false] }] }, {})).toBe(
+      '{"!":[{"and":[true,false]}]} is true',
+    );
+    expect(
+      evaluator.explain({ and: [{ '!': [{ and: [true, false] }] }, true] }, {}),
+    ).toBe('{"!":[{"and":[true,false]}]} is true; true is true');
   });
 
   it('X3 never emits context values', () => {
     const expressions = [
-      { and: [{ '>=': [{ var: 'revenue' }, 987654321] }, { '==': [{ var: 'pays' }, 'TG'] }] },
+      { and: [{ '>=': [{ var: 'revenue' }, 1] }, { '==': [{ var: 'pays' }, 'TG'] }] },
       { or: [{ '==': [{ var: 'a' }, 1] }, { '==': [{ var: 'b' }, 2] }] },
       { '!': [{ var: 'secret' }] },
     ];
     for (const expression of expressions) {
       expect(
         evaluator.explain(expression, {
-          revenue: 987654322,
+          revenue: 987654321,
           pays: 'ZZ_SECRET_42',
           a: 'ZZ_SECRET_42',
           b: 'ZZ_SECRET_42',
           secret: 'ZZ_SECRET_42',
         }),
       ).not.toContain('ZZ_SECRET_42');
+      expect(
+        evaluator.explain(expression, {
+          revenue: 987654321,
+          pays: 'ZZ_SECRET_42',
+          a: 'ZZ_SECRET_42',
+          b: 'ZZ_SECRET_42',
+          secret: 'ZZ_SECRET_42',
+        }),
+      ).not.toContain('987654321');
     }
   });
 
   it('X4 bounds clauses and the complete explanation without splitting UTF-16 pairs', () => {
-    const long = { '==': [{ var: 'x' }, 'a'.repeat(600)] };
-    const one = evaluator.explain(long, { x: 0 });
-    expect(one).toContain('... is false');
-    expect(one.length).toBeGreaterThan(512);
-    const many = {
-      or: Array.from({ length: 100 }, () => ({ '==': [{ var: 'x' }, 'a'.repeat(100)] })),
+    const comparisonOfLength = (length: number, literal = 'a') => {
+      const empty = canonicalize({ '==': [{ var: 'x' }, ''] });
+      const fill = Math.max(0, length - empty.length);
+      return { '==': [{ var: 'x' }, literal.repeat(fill)] };
     };
-    const whole = evaluator.explain(many, { x: 0 });
-    expect(whole.length).toBeLessThanOrEqual(2048);
-    expect(whole).toMatch(/; and \d+ more clauses$/);
-    const surrogate = evaluator.explain(
-      { '==': [{ var: 'x' }, 'a'.repeat(489) + '😀'.repeat(20)] },
-      { x: 'ZZ_SECRET_42' },
+    const exact512 = comparisonOfLength(512);
+    const exact513 = comparisonOfLength(513);
+    expect(evaluator.explain(exact512, { x: 0 })).toBe(
+      `${canonicalize(exact512)} is false`,
     );
-    for (let i = 0; i < surrogate.length; i++) {
-      const code = surrogate.charCodeAt(i);
-      if (code >= 0xd800 && code <= 0xdbff)
-        expect(surrogate.charCodeAt(i + 1)).toBeGreaterThanOrEqual(0xdc00);
-      if (code >= 0xdc00 && code <= 0xdfff)
-        expect(surrogate.charCodeAt(i - 1)).toBeGreaterThanOrEqual(0xd800);
+    expect(canonicalize(exact512)).toHaveLength(512);
+    expect(evaluator.explain(exact513, { x: 0 })).toBe(
+      `${canonicalize(exact513).slice(0, 512)}... is false`,
+    );
+    expect(canonicalize(exact513)).toHaveLength(513);
+    const long = { '==': [{ var: 'x' }, 'a'.repeat(600)] };
+    expect(evaluator.explain(long, { x: 0 })).toBe(
+      `${canonicalize(long).slice(0, 512)}... is false`,
+    );
+
+    const makeOr = (lengths: number[]) => ({
+      or: lengths.map((length) => comparisonOfLength(length)),
+    });
+    for (const count of [1, 2, 3, 4, 5, 10, 18, 19, 20, 21, 50, 100, 200]) {
+      for (const length of [1, 20, 31, 32, 100, 200, 500, 511, 512, 513, 600]) {
+        const text = evaluator.explain(
+          makeOr(Array.from({ length: count }, () => length)),
+          { x: 0 },
+        );
+        expect(text.length).toBeLessThanOrEqual(2048);
+      }
     }
+    const exact2048 = evaluator.explain(makeOr([500, 500, 500, 506]), { x: 0 });
+    expect(exact2048).toHaveLength(2048);
+    expect(exact2048).not.toMatch(/; and \d+ more clauses$/);
+    const exact2047 = evaluator.explain(makeOr([500, 500, 500, 505]), { x: 0 });
+    expect(exact2047).toHaveLength(2047);
+    const exact2049 = evaluator.explain(makeOr([500, 500, 500, 507]), { x: 0 });
+    expect(exact2049).toMatch(/; and 1 more clauses$/);
+    expect(exact2049.length).toBeLessThanOrEqual(2048);
+
+    const shortClause = comparisonOfLength(100);
+    const overflow = {
+      or: [
+        ...Array.from({ length: 18 }, () => shortClause),
+        comparisonOfLength(31),
+        shortClause,
+      ],
+    };
+    const overflowText = evaluator.explain(overflow, { x: 0 });
+    expect(overflowText).toMatch(/; and 2 more clauses$/);
+    expect(overflowText.length).toBeLessThanOrEqual(2048);
+
+    const empty = canonicalize({ '==': [{ var: 'x' }, ''] });
+    const emojiFill = 'a'.repeat(511 - (empty.indexOf('""') + 1));
+    const emoji = { '==': [{ var: 'x' }, `${emojiFill}😀${'z'.repeat(600)}`] };
+    const emojiText = canonicalize(emoji);
+    expect(emojiText.charCodeAt(511)).toBeGreaterThanOrEqual(0xd800);
+    expect(emojiText.charCodeAt(511)).toBeLessThanOrEqual(0xdbff);
+    expect(evaluator.explain(emoji, { x: 0 })).toBe(
+      `${emojiText.slice(0, 511)}... is false`,
+    );
   });
 
   it('X5 uses canonical expression text independent of key order', () => {
