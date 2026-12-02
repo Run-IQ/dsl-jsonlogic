@@ -261,6 +261,23 @@ describe('audit round 2 regressions', () => {
     ).toEqual({ value: 'unknown' });
   });
 
+  it('keeps the pending output collection undecided in scoped missing checks', () => {
+    const context = { k: [1], $bounds: { x: { min: 0, max: 1 } } };
+    const expected = { value: 'unknown' };
+
+    expect(evaluator.evaluateTruth({ missing: ['$outputs'] }, context)).toEqual(expected);
+    expect(
+      evaluator.evaluateTruth({ some: [{ var: 'k' }, { missing: ['$outputs'] }] }, context),
+    ).toEqual(expected);
+    expect(evaluator.evaluateTruth({ missing_some: [1, ['$outputs']] }, context)).toEqual(expected);
+    expect(
+      evaluator.evaluateTruth(
+        { some: [{ var: 'k' }, { missing_some: [1, ['$outputs']] }] },
+        context,
+      ),
+    ).toEqual(expected);
+  });
+
   it.each([-1, 1.5])('T15 refuses numeric var path %s', (path) => {
     expect(() => evaluator.listVariables({ var: path })).toThrow(error('INVALID_EXPRESSION'));
   });
